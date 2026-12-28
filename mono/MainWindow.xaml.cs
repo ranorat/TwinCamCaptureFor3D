@@ -31,7 +31,7 @@ public partial class MainWindow : Window
     private void ApplyWindowTitleWithVersion(string? modeSuffix = null)
     {
         var asm = Assembly.GetExecutingAssembly();
-        string versionText = "2.0.0";
+        string versionText = "2.0.1";
 
         var infoAttr = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>();
         if (!string.IsNullOrWhiteSpace(infoAttr?.InformationalVersion))

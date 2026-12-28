@@ -1,0 +1,197 @@
+<Window x:Class="TwinCamCaptureFor3D.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d"
+        Title="TwinCamCaptureFor3D [Twin]" Height="860" Width="1680">
+    <Grid Margin="10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- 上部共通バー: 更新・プレビュー開始/停止/ライセンス -->
+        <StackPanel Grid.Row="0" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,6">
+            <Button x:Name="RefreshButton" Content="更新" Width="90" Height="30" Margin="0,0,8,0" Click="RefreshButton_Click"/>
+            <Button x:Name="StartPreviewButton" Content="プレビュー開始" Width="150" Height="30" Margin="0,0,8,0" Click="StartPreviewButton_Click"/>
+            <Button x:Name="StopPreviewButton" Content="停止" Width="95" Height="30" Margin="0,0,8,0" IsEnabled="False" Click="StopPreviewButton_Click"/>
+            <Button x:Name="LicenseButton" Content="ライセンス" Width="105" Height="30" Click="LicenseButton_Click"/>
+        </StackPanel>
+
+        <!-- 保存先 -->
+        <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,8">
+            <TextBlock Text="保存先:" Width="56" VerticalAlignment="Center" Margin="0,0,4,0"/>
+            <TextBox x:Name="OutputFolderTextBox" Width="520" Height="28" VerticalContentAlignment="Center" Margin="0,0,10,0"/>
+            <Button x:Name="BrowseFolderButton" Content="参照..." Width="100" Height="28" Click="BrowseFolderButton_Click"/>
+        </StackPanel>
+
+        <!-- 左右独立コントロール列 -->
+        <Grid Grid.Row="2" Margin="0,0,0,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="16"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- 左カメラ設定 -->
+            <StackPanel Grid.Column="0">
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                    <TextBlock Text="映像:" Width="44" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                    <ComboBox x:Name="LeftVideoDeviceCombo" Width="310" Height="28" Margin="0,0,10,0" SelectionChanged="LeftVideoDeviceCombo_SelectionChanged"/>
+                    <ComboBox x:Name="LeftFormatCombo" Width="350" Height="28"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                    <TextBlock Text="音声:" Width="44" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                    <ComboBox x:Name="LeftAudioDeviceCombo" Width="310" Height="28" Margin="0,0,10,0" SelectionChanged="LeftAudioDeviceCombo_SelectionChanged"/>
+                    <ComboBox x:Name="LeftAudioFormatCombo" Width="230" Height="28"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                    <TextBlock Text="録画品質(0-100):" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <TextBox x:Name="LeftQualityTextBox" Width="64" Height="28" VerticalContentAlignment="Center"
+                             Text="85" HorizontalContentAlignment="Right" Margin="0,0,12,0"/>
+                    <TextBlock Text="エンジン:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <ComboBox x:Name="LeftEncoderEngineCombo" Width="165" Height="28" Margin="0,0,12,0"/>
+                    <TextBlock Text="音声Bitrate:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <ComboBox x:Name="LeftAudioBitrateCombo" Width="135" Height="28" SelectedIndex="2">
+                        <ComboBoxItem Content="128 kbps" Tag="128000"/>
+                        <ComboBoxItem Content="160 kbps" Tag="160000"/>
+                        <ComboBoxItem Content="192 kbps" Tag="192000"/>
+                        <ComboBoxItem Content="256 kbps" Tag="256000"/>
+                        <ComboBoxItem Content="320 kbps" Tag="320000"/>
+                    </ComboBox>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="回転:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <ComboBox x:Name="LeftRotationCombo" Width="110" Height="28" Margin="0,0,14,0" SelectedIndex="0"
+                              SelectionChanged="RotationCombo_SelectionChanged">
+                        <ComboBoxItem Content="0度" Tag="0"/>
+                        <ComboBoxItem Content="90度" Tag="90"/>
+                        <ComboBoxItem Content="180度" Tag="180"/>
+                        <ComboBoxItem Content="270度" Tag="270"/>
+                    </ComboBox>
+                    <Button x:Name="LeftCameraSettingsButton" Content="カメラ設定" Width="150" Height="30"
+                            IsEnabled="False" Click="LeftCameraSettingsButton_Click"/>
+                    <TextBlock x:Name="LeftEncoderNameText" VerticalAlignment="Center" Foreground="DimGray" Margin="12,0,0,0"/>
+                </StackPanel>
+            </StackPanel>
+
+            <!-- 右カメラ設定 -->
+            <StackPanel Grid.Column="2">
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                    <TextBlock Text="映像:" Width="44" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                    <ComboBox x:Name="RightVideoDeviceCombo" Width="310" Height="28" Margin="0,0,10,0" SelectionChanged="RightVideoDeviceCombo_SelectionChanged"/>
+                    <ComboBox x:Name="RightFormatCombo" Width="350" Height="28"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                    <TextBlock Text="音声:" Width="44" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                    <ComboBox x:Name="RightAudioDeviceCombo" Width="310" Height="28" Margin="0,0,10,0" SelectionChanged="RightAudioDeviceCombo_SelectionChanged"/>
+                    <ComboBox x:Name="RightAudioFormatCombo" Width="230" Height="28"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                    <TextBlock Text="録画品質(0-100):" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <TextBox x:Name="RightQualityTextBox" Width="64" Height="28" VerticalContentAlignment="Center"
+                             Text="85" HorizontalContentAlignment="Right" Margin="0,0,12,0"/>
+                    <TextBlock Text="エンジン:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <ComboBox x:Name="RightEncoderEngineCombo" Width="165" Height="28" Margin="0,0,12,0"/>
+                    <TextBlock Text="音声Bitrate:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <ComboBox x:Name="RightAudioBitrateCombo" Width="135" Height="28" SelectedIndex="2">
+                        <ComboBoxItem Content="128 kbps" Tag="128000"/>
+                        <ComboBoxItem Content="160 kbps" Tag="160000"/>
+                        <ComboBoxItem Content="192 kbps" Tag="192000"/>
+                        <ComboBoxItem Content="256 kbps" Tag="256000"/>
+                        <ComboBoxItem Content="320 kbps" Tag="320000"/>
+                    </ComboBox>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="回転:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <ComboBox x:Name="RightRotationCombo" Width="110" Height="28" Margin="0,0,14,0" SelectedIndex="0"
+                              SelectionChanged="RotationCombo_SelectionChanged">
+                        <ComboBoxItem Content="0度" Tag="0"/>
+                        <ComboBoxItem Content="90度" Tag="90"/>
+                        <ComboBoxItem Content="180度" Tag="180"/>
+                        <ComboBoxItem Content="270度" Tag="270"/>
+                    </ComboBox>
+                    <Button x:Name="RightCameraSettingsButton" Content="カメラ設定" Width="150" Height="30"
+                            IsEnabled="False" Click="RightCameraSettingsButton_Click"/>
+                    <TextBlock x:Name="RightEncoderNameText" VerticalAlignment="Center" Foreground="DimGray" Margin="12,0,0,0"/>
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+
+        <!-- 中央操作バー: 録画・画像保存・オーバーレイ・左右入替 -->
+        <StackPanel Grid.Row="3" Margin="0,0,0,8">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,6">
+                <Button x:Name="SaveImageButton" Content="画像保存" Width="125" Height="30" Margin="0,0,8,0" IsEnabled="False" Click="SaveImageButton_Click"/>
+                <Button x:Name="StartRecordButton" Content="録画開始" Width="140" Height="30" Margin="0,0,8,0" IsEnabled="False" Click="StartRecordButton_Click"/>
+                <Button x:Name="StopRecordButton" Content="録画停止" Width="130" Height="30" IsEnabled="False" Click="StopRecordButton_Click"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                <CheckBox x:Name="CenterDotCheckBox" Content="中心点" VerticalAlignment="Center" Margin="0,0,16,0"
+                          Checked="OverlayOption_Changed" Unchecked="OverlayOption_Changed"/>
+                <CheckBox x:Name="Grid5x5CheckBox" Content="罫線5x5" VerticalAlignment="Center" Margin="0,0,16,0"
+                          Checked="OverlayOption_Changed" Unchecked="OverlayOption_Changed"/>
+                <CheckBox x:Name="PreviewOffCheckBox" Content="プレビューOFF" VerticalAlignment="Center" Margin="0,0,16,0"
+                          Checked="PreviewOffCheckBox_Changed" Unchecked="PreviewOffCheckBox_Changed"/>
+                <CheckBox x:Name="SwapEyesCheckBox" Content="左右入替(描画のみ)" VerticalAlignment="Center"
+                          Checked="SwapEyesCheckBox_Changed" Unchecked="SwapEyesCheckBox_Changed"/>
+            </StackPanel>
+        </StackPanel>
+
+        <!-- 2画面プレビュー領域 -->
+        <Grid Grid.Row="4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="12"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Background="#181818" BorderBrush="#444444" BorderThickness="1" ClipToBounds="True">
+                <Grid x:Name="LeftPreviewContainer" SizeChanged="PreviewContainer_SizeChanged">
+                    <Image x:Name="LeftPreviewImage" Stretch="Uniform" RenderTransformOrigin="0.5,0.5"
+                           HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Image.RenderTransform>
+                            <TransformGroup>
+                                <RotateTransform x:Name="LeftRotateTransform" Angle="0"/>
+                                <ScaleTransform x:Name="LeftScaleTransform" ScaleX="1" ScaleY="1"/>
+                            </TransformGroup>
+                        </Image.RenderTransform>
+                    </Image>
+                    <Canvas x:Name="LeftOverlayCanvas" IsHitTestVisible="False"
+                            HorizontalAlignment="Left" VerticalAlignment="Top"/>
+                </Grid>
+            </Border>
+
+            <Border Grid.Column="2" Background="#181818" BorderBrush="#444444" BorderThickness="1" ClipToBounds="True">
+                <Grid x:Name="RightPreviewContainer" SizeChanged="PreviewContainer_SizeChanged">
+                    <Image x:Name="RightPreviewImage" Stretch="Uniform" RenderTransformOrigin="0.5,0.5"
+                           HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Image.RenderTransform>
+                            <TransformGroup>
+                                <RotateTransform x:Name="RightRotateTransform" Angle="0"/>
+                                <ScaleTransform x:Name="RightScaleTransform" ScaleX="1" ScaleY="1"/>
+                            </TransformGroup>
+                        </Image.RenderTransform>
+                    </Image>
+                    <Canvas x:Name="RightOverlayCanvas" IsHitTestVisible="False"
+                            HorizontalAlignment="Left" VerticalAlignment="Top"/>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- 左右ステータス行 -->
+        <Grid Grid.Row="5" Margin="0,6,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="12"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="LeftStatusText" Grid.Column="0" Text="待機中"/>
+            <TextBlock x:Name="RightStatusText" Grid.Column="2" Text="待機中"/>
+        </Grid>
+    </Grid>
+</Window>

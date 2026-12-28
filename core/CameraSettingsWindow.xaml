@@ -1,0 +1,90 @@
+<Window x:Class="TwinCamCaptureFor3D.CameraSettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="カメラ設定" Height="640" Width="800" MinWidth="680" MinHeight="420"
+        WindowStartupLocation="CenterOwner">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="DeviceHeaderText" Grid.Column="0" VerticalAlignment="Center"
+                       FontSize="14" FontWeight="SemiBold"/>
+            <Button Grid.Column="1" Content="再読み込み" Width="95" Height="30" Margin="0,0,8,0"
+                    Click="ReloadButton_Click"/>
+            <Button Grid.Column="2" Content="全項目リセット" Width="115" Height="30"
+                    Click="ResetAllButton_Click"/>
+        </Grid>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <ItemsControl x:Name="ControlsList">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border x:Name="RowBorder"
+                                BorderBrush="#E0E0E0" BorderThickness="0,0,0,1" Padding="4,6"
+                                IsEnabled="{Binding IsSupported}"
+                                Opacity="{Binding RowOpacity}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="155"/>
+                                    <ColumnDefinition Width="75"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="78"/>
+                                    <ColumnDefinition Width="68"/>
+                                    <ColumnDefinition Width="155"/>
+                                </Grid.ColumnDefinitions>
+
+                                <TextBlock Grid.Column="0" Text="{Binding Label}" VerticalAlignment="Center" FontSize="13"/>
+
+                                <CheckBox Grid.Column="1" Content="Auto" VerticalAlignment="Center"
+                                          IsChecked="{Binding IsAuto, Mode=TwoWay}"
+                                          IsEnabled="{Binding IsAutoControlEnabled}"/>
+
+                                <Slider Grid.Column="2" Margin="6,0,10,0" VerticalAlignment="Center"
+                                        Minimum="{Binding MinVal}" Maximum="{Binding MaxVal}"
+                                        TickFrequency="{Binding StepVal}" IsSnapToTickEnabled="True"
+                                        IsEnabled="{Binding IsManualValueEditable}"
+                                        Value="{Binding CurrentVal, Mode=TwoWay}"/>
+
+                                <TextBlock Grid.Column="3" Text="{Binding CurrentVal}" VerticalAlignment="Center"
+                                           HorizontalAlignment="Right" Margin="0,0,8,0" FontFamily="Consolas"/>
+
+                                <Button Grid.Column="4" Content="既定値" Height="26"
+                                        IsEnabled="{Binding IsManualValueEditable}"
+                                        Click="DefaultButton_Click" Tag="{Binding}"/>
+
+                                <TextBlock Grid.Column="5" Text="{Binding RangeSummary}" VerticalAlignment="Center"
+                                           HorizontalAlignment="Right" Margin="8,0,0,0" FontSize="11" Foreground="#666666"/>
+                            </Grid>
+                        </Border>
+                        <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding IsSectionDividerAfter}" Value="True">
+                                <Setter TargetName="RowBorder" Property="BorderBrush" Value="#5A5A5A"/>
+                                <Setter TargetName="RowBorder" Property="BorderThickness" Value="0,0,0,3"/>
+                                <Setter TargetName="RowBorder" Property="Margin" Value="0,0,0,4"/>
+                            </DataTrigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+
+        <Grid Grid.Row="2" Margin="0,10,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="StatusInfoText" Grid.Column="0" VerticalAlignment="Center"
+                       FontSize="12" Foreground="#555555"/>
+            <Button Grid.Column="1" Content="閉じる" Width="90" Height="30" Click="CloseButton_Click"/>
+        </Grid>
+    </Grid>
+</Window>

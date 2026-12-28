@@ -1,0 +1,19 @@
+TwinCamCaptureFor3D / CaptureBridge
+Project License: MIT License (Copyright (c) 2026 ranorat)
+
+Third-Party & Platform Notices
+------------------------------------------------------------
+1. .NET / WPF Runtime (Microsoft Corporation)
+   License: MIT License (for open-source components) / .NET terms
+   Note: When distributed as a self-contained build (--self-contained true),
+   Microsoft .NET runtime binaries are bundled in the distribution package
+   and are subject to Microsoft's .NET runtime / distribution license terms.
+
+2. C++ Standard Library & MSVC Runtime (Microsoft Corporation)
+   License: Subject to Visual Studio / Microsoft C Runtime license terms.
+
+3. Windows SDK & OS Components
+   (DirectShow, Media Foundation, WIC, DXGI, D3D11, CfgMgr32, WRL)
+   License: Subject to Microsoft Windows SDK / Windows OS license terms.
+   Note: No copyleft (GPL/AGPL) or commercial third-party libraries
+   are bundled or statically linked.

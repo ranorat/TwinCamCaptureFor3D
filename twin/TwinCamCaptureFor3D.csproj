@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <RootNamespace>TwinCamCaptureFor3D</RootNamespace>
+    <AssemblyName>TwinCamCaptureFor3D</AssemblyName>
+    <Product>TwinCamCaptureFor3D (Twin)</Product>
+    <Version>2.0.0</Version>
+    <EnableDefaultItems>false</EnableDefaultItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ApplicationDefinition Include="App.xaml" />
+    <Page Include="MainWindow.xaml">
+      <SubType>Designer</SubType>
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Compile Include="App.xaml.cs">
+      <DependentUpon>App.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="MainWindow.xaml.cs">
+      <DependentUpon>MainWindow.xaml</DependentUpon>
+    </Compile>
+
+    <Compile Include="..\core\CaptureBridgeNative.cs" Link="Core\CaptureBridgeNative.cs" />
+    <Compile Include="..\core\CaptureSession.cs" Link="Core\CaptureSession.cs" />
+    <Compile Include="..\core\DeviceCatalog.cs" Link="Core\DeviceCatalog.cs" />
+    <Compile Include="..\core\OverlayRenderer.cs" Link="Core\OverlayRenderer.cs" />
+    <Compile Include="..\core\LicenseDialog.cs" Link="Core\LicenseDialog.cs" />
+    <Compile Include="..\core\AssemblyInfo.cs" Link="Core\AssemblyInfo.cs" />
+    <Page Include="..\core\CameraSettingsWindow.xaml" Link="Core\CameraSettingsWindow.xaml">
+      <SubType>Designer</SubType>
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Compile Include="..\core\CameraSettingsWindow.xaml.cs" Link="Core\CameraSettingsWindow.xaml.cs">
+      <DependentUpon>CameraSettingsWindow.xaml</DependentUpon>
+    </Compile>
+
+    <EmbeddedResource Include="..\LICENSE" Link="LICENSE" />
+    <EmbeddedResource Include="..\THIRD_PARTY_NOTICES.txt" Link="THIRD_PARTY_NOTICES.txt" />
+  </ItemGroup>
+
+  <Target Name="CopyCaptureBridgeDll" AfterTargets="Build">
+    <Copy SourceFiles="..\lib\build\CaptureBridge.dll"
+          DestinationFolder="$(OutDir)"
+          SkipUnchangedFiles="true"
+          Condition="Exists('..\lib\build\CaptureBridge.dll')" />
+  </Target>
+</Project>

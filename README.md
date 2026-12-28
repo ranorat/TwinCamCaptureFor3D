@@ -25,7 +25,11 @@
 配布物（フレームワーク依存構成・`CaptureBridge.dll` 分離）を利用する場合、対象 PC に以下が必要です。
 
 - **OS**: Windows (x64)
-- **Microsoft .NET 10 Desktop Runtime (x64)**
+- **Microsoft .NET 10 Desktop Runtime (x64)**  
+  ページ内の「.NET デスクトップ ランタイム 10.0.x」から **Windows / x64** のインストーラーを選択してください。  
+  - 公式ダウンロード（日本語）: https://dotnet.microsoft.com/ja-jp/download/dotnet/10.0
+  - 公式ダウンロード（英語）: https://dotnet.microsoft.com/en-us/download/dotnet/10.0
+  - 補足: `winget` を使う場合は `winget install -e --id Microsoft.DotNet.DesktopRuntime.10` でも導入できます。
 - **Microsoft Visual C++ Redistributable (x64)（最新版 v14 系）**  
   `CaptureBridge.dll` が `/MD`（動的リンク）でビルドされているため必要です。  
   - インストーラー（x64）: https://aka.ms/vc14/vc_redist.x64.exe

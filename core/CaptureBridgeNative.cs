@@ -301,4 +301,7 @@ public static extern int cb_get_slot_video_config(
         out ulong outSourceFrameCount,
         out long outSourceTimestampHundredNs);
 
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int cb_mf_encoder_reset_clock(IntPtr handle, int slotIndex);
+
 }

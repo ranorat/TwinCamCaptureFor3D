@@ -408,13 +408,15 @@ internal sealed class CaptureSession : IDisposable
     {
         try
         {
+            // 録画開始直後のキュー空フォールバックを抑えるための短い初フレーム待ち
             cb_get_stream_info_slot(SlotIndex, out CbStreamInfo startInfo);
             ulong baseFrameCount = startInfo.frameCount;
             var waitSw = Stopwatch.StartNew();
             while (!token.IsCancellationRequested && waitSw.ElapsedMilliseconds < 300)
             {
-                if (cb_get_stream_info_slot(SlotIndex, out CbStreamInfo cur) == 0 && cur.frameCount > baseFrameCount)
-                    break;
+                cb_get_ring_stats_slot(SlotIndex, out _, out _, out _, out int queued);
+                if (queued > 0) break;
+                if (cb_get_stream_info_slot(SlotIndex, out CbStreamInfo curInfo) == 0 && curInfo.frameCount > baseFrameCount) break;
                 Thread.Sleep(1);
             }
 
@@ -424,6 +426,12 @@ internal sealed class CaptureSession : IDisposable
             bool hasPrev = false;
             ulong prevFrameCount = 0;
             long prevTs = 0;
+
+
+
+            // 初フレーム待ちループの直後、sw / _recordStopwatch 開始直前
+            cb_mf_encoder_reset_clock(encHandle, SlotIndex);
+            cb_get_ring_stats_slot(SlotIndex, out _basePush, out _basePop, out _baseDrop, out _);
 
             long ticksPerSec = Stopwatch.Frequency;
             var sw = Stopwatch.StartNew();
@@ -487,16 +495,18 @@ internal sealed class CaptureSession : IDisposable
     private static long ComputeTargetFrames(long elapsedTicks, long ticksPerSec, int fpsNum, int fpsDen)
     {
         if (elapsedTicks <= 0 || ticksPerSec <= 0 || fpsNum <= 0 || fpsDen <= 0) return 0;
-        double elapsed100ns = (double)elapsedTicks * HundredNsPerSec / ticksPerSec;
-        double frames = (elapsed100ns * fpsNum) / (HundredNsPerSec * (double)fpsDen);
-        return frames > 0 ? (long)Math.Floor(frames) : 0L;
+        // 100ns を経由せず直接フレーム数へ換算して丸め誤差を削減
+        double frames = ((double)elapsedTicks * fpsNum) / ((double)ticksPerSec * fpsDen);
+        return frames > 0.0 ? (long)Math.Floor(frames + 1e-9) : 0L;
     }
 
     private static (long Pts100ns, long Dur100ns) ComputeFrameTiming100ns(long frameIndex, int fpsNum, int fpsDen)
     {
+        if (frameIndex < 0) frameIndex = 0;
         long pts = (long)Math.Round((double)frameIndex * HundredNsPerSec * fpsDen / fpsNum);
         long nextPts = (long)Math.Round((double)(frameIndex + 1) * HundredNsPerSec * fpsDen / fpsNum);
-        return (pts, Math.Max(1L, nextPts - pts));
+        if (nextPts <= pts) nextPts = pts + Math.Max(1L, HundredNsPerSec * fpsDen / fpsNum);
+        return (pts, nextPts - pts);
     }
 
     private static void WriteCrashLog(string tag, Exception ex)

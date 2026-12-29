@@ -7,7 +7,7 @@
     <RootNamespace>TwinCamCaptureFor3D</RootNamespace>
     <AssemblyName>TwinCamCaptureFor3D</AssemblyName>
     <Product>TwinCamCaptureFor3D (Twin)</Product>
-    <Version>2.0.1</Version>
+    <Version>2.0.2</Version>
     <EnableDefaultItems>false</EnableDefaultItems>
   </PropertyGroup>
 

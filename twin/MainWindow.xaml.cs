@@ -46,7 +46,7 @@ public partial class MainWindow : Window
     private void ApplyWindowTitleWithVersion(string? modeSuffix = null)
     {
         var asm = Assembly.GetExecutingAssembly();
-        string versionText = "2.0.1";
+        string versionText = "2.0.2";
 
         var infoAttr = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>();
         if (!string.IsNullOrWhiteSpace(infoAttr?.InformationalVersion))
@@ -444,11 +444,23 @@ public partial class MainWindow : Window
         string dir = EnsureOutputDirectory();
         string stamp = $"{DateTime.Now:yyyyMMdd_HHmmss_fff}";
 
-//        var leftOpt = BuildRecordingOptions(SlotIndex: 0, Path.Combine(dir, $"twin_{stamp}_L.mp4"), LeftAudioDeviceCombo, LeftAudioFormatCombo, LeftEncoderEngineCombo, LeftQualityTextBox);
-//        var rightOpt = BuildRecordingOptions(SlotIndex: 1, Path.Combine(dir, $"twin_{stamp}_R.mp4"), RightAudioDeviceCombo, RightAudioFormatCombo, RightEncoderEngineCombo, RightQualityTextBox);
-        var leftOpt = BuildRecordingOptions(0, Path.Combine(dir, $"twin_{stamp}_L.mp4"), LeftAudioDeviceCombo, LeftAudioFormatCombo, LeftEncoderEngineCombo, LeftQualityTextBox);
-        var rightOpt = BuildRecordingOptions(1, Path.Combine(dir, $"twin_{stamp}_R.mp4"), RightAudioDeviceCombo, RightAudioFormatCombo, RightEncoderEngineCombo, RightQualityTextBox);
+        var leftOpt = BuildRecordingOptions(
+            slotIndex: 0,
+            outputPath: Path.Combine(dir, $"twin_{stamp}_L.mp4"),
+            audioCombo: LeftAudioDeviceCombo,
+            audioFormatCombo: LeftAudioFormatCombo,
+            audioBitrateCombo: LeftAudioBitrateCombo,
+            engineCombo: LeftEncoderEngineCombo,
+            qualityBox: LeftQualityTextBox);
 
+        var rightOpt = BuildRecordingOptions(
+            slotIndex: 1,
+            outputPath: Path.Combine(dir, $"twin_{stamp}_R.mp4"),
+            audioCombo: RightAudioDeviceCombo,
+            audioFormatCombo: RightAudioFormatCombo,
+            audioBitrateCombo: RightAudioBitrateCombo,
+            engineCombo: RightEncoderEngineCombo,
+            qualityBox: RightQualityTextBox);
 
         int hrL = LeftSession.StartRecording(leftOpt, out string errL);
         int hrR = RightSession.StartRecording(rightOpt, out string errR);
@@ -472,14 +484,27 @@ public partial class MainWindow : Window
         string outputPath,
         ComboBox audioCombo,
         ComboBox audioFormatCombo,
+        ComboBox audioBitrateCombo,
         ComboBox engineCombo,
         TextBox qualityBox)
     {
         int audIdx = GetSelectedAudioIndex(audioCombo);
         var audFmt = audIdx >= 0 && audioFormatCombo.SelectedItem is AudioFormatItem af ? af : (AudioFormatItem?)null;
+        int audioBitrateBps = audIdx >= 0 && audioBitrateCombo.SelectedItem is ComboBoxItem brItem
+            && brItem.Tag is string brTag
+            && int.TryParse(brTag, out int bps)
+            ? bps
+            : 0;
         var kind = engineCombo.SelectedItem is EncoderEngineItem item ? item.Kind : CbEncoderKind.Auto;
         int q = int.TryParse(qualityBox.Text.Trim(), out int parsed) ? Math.Clamp(parsed, 0, 100) : 85;
-        return new RecordingStartOptions(outputPath, audIdx, audFmt, kind, q, 1);
+        return new RecordingStartOptions(
+            OutputPath: outputPath,
+            AudioDeviceIndex: audIdx,
+            AudioFormat: audFmt,
+            EncoderKind: kind,
+            FixedQuality: q,
+            PreferHardware: 1,
+            AudioBitrateBps: audioBitrateBps);
     }
 
     private void StopRecordButton_Click(object sender, RoutedEventArgs e)

@@ -199,8 +199,8 @@ internal static class CaptureBridgeNative
         int bitsPerSample);
 
     // CaptureBridge.dll 側に未実装のため無効化（必要になったら C++ 側と合わせて有効化）
-    // [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
-    // internal static extern int cb_mf_encoder_set_audio_bitrate(IntPtr handle, int bitsPerSecond);
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int cb_mf_encoder_set_audio_bitrate(IntPtr handle, int bitsPerSecond);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
     internal static extern int cb_mf_encoder_start(
@@ -303,5 +303,8 @@ public static extern int cb_get_slot_video_config(
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int cb_mf_encoder_reset_clock(IntPtr handle, int slotIndex);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int cb_mf_encoder_prestart_audio_slot(IntPtr handle, int slotIndex);
 
 }

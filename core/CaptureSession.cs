@@ -15,7 +15,8 @@ internal sealed record RecordingStartOptions(
     AudioFormatItem? AudioFormat,
     CbEncoderKind EncoderKind,
     int FixedQuality,
-    int PreferHardware = 1);
+    int PreferHardware = 1,
+    int AudioBitrateBps = 0);
 
 internal sealed record SessionSnapshot(
     int SlotIndex,
@@ -135,6 +136,10 @@ internal sealed class CaptureSession : IDisposable
         if (opt.AudioDeviceIndex >= 0 && opt.AudioFormat is { } af)
         {
             cb_mf_encoder_set_audio_format(enc, af.SampleRate, af.Channels, af.BitsPerSample);
+            int bitrate = opt.AudioBitrateBps > 0
+                ? opt.AudioBitrateBps
+                : (af.Channels == 1 ? 128_000 : 192_000);
+            cb_mf_encoder_set_audio_bitrate(enc, bitrate);
         }
         cb_mf_encoder_set_engine(enc, (int)opt.EncoderKind);
 
@@ -150,6 +155,11 @@ internal sealed class CaptureSession : IDisposable
             recH = slotH - (slotH % 2);
             (fpsNum, fpsDen) = DeviceCatalog.ToFpsFraction((double)slotNum / slotDen);
             effectiveFps = (double)fpsNum / fpsDen;
+        }
+
+        if (opt.AudioDeviceIndex >= 0)
+        {
+            _ = cb_mf_encoder_prestart_audio_slot(enc, SlotIndex);
         }
 
         int hr = cb_mf_encoder_start(

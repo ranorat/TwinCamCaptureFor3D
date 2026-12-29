@@ -31,7 +31,7 @@ public partial class MainWindow : Window
     private void ApplyWindowTitleWithVersion(string? modeSuffix = null)
     {
         var asm = Assembly.GetExecutingAssembly();
-        string versionText = "2.0.1";
+        string versionText = "2.0.2";
 
         var infoAttr = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>();
         if (!string.IsNullOrWhiteSpace(infoAttr?.InformationalVersion))
@@ -215,13 +215,20 @@ public partial class MainWindow : Window
         var audFmt = audIdx >= 0 && AudioFormatCombo.SelectedItem is AudioFormatItem af ? af : (AudioFormatItem?)null;
         var encKind = EncoderEngineCombo.SelectedItem is EncoderEngineItem encItem ? encItem.Kind : CbEncoderKind.Auto;
 
+        int audioBitrateBps = AudioBitrateCombo.SelectedItem is ComboBoxItem brItem
+            && brItem.Tag is string brTag
+            && int.TryParse(brTag, out int bps)
+            ? bps
+            : 0;
+
         var opt = new RecordingStartOptions(
             OutputPath: outputPath,
             AudioDeviceIndex: audIdx,
             AudioFormat: audFmt,
             EncoderKind: encKind,
             FixedQuality: GetQsvQuality(),
-            PreferHardware: 1);
+            PreferHardware: 1,
+            AudioBitrateBps: audioBitrateBps);
 
         int hr = _session.StartRecording(opt, out string err);
         if (hr != 0)

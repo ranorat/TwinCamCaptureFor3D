@@ -25,14 +25,11 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <cwctype>
-#include <mutex>
-#include <string>
-#include <vector>
-
 #include <mutex>
 #include <string>
 #include <thread>
@@ -40,8 +37,6 @@
 
 #include <d3d11.h>
 #include <dxgi1_2.h>
-
-#include <condition_variable>
 
 #pragma comment(lib, "mfplat.lib")
 #pragma comment(lib, "mfreadwrite.lib")
@@ -83,7 +78,7 @@ void SafeRelease(T*& p)
     }
 }
 
-static constexpr UINT32 kDefaultAudioSampleRate = 48000;
+static constexpr UINT32 kDefaultAudioSampleRate = 44100;
 static constexpr UINT32 kDefaultAudioChannels   = 2;
 static constexpr UINT32 kDefaultAudioBits       = 16;
 static constexpr UINT32 kAudioBitrateBps        = 192000; // 192 kbps
@@ -97,121 +92,12 @@ static uint32_t ComputeH264BitrateBps(int32_t width, int32_t height, double effF
     return static_cast<uint32_t>(std::clamp(rawBps, 500e3, 150e6));
 }
 
-
 static inline uint8_t ClampRangeU8(int v, int lo, int hi) noexcept
 {
     if (v < lo) return static_cast<uint8_t>(lo);
     if (v > hi) return static_cast<uint8_t>(hi);
     return static_cast<uint8_t>(v);
 }
-
-/*sse3処理
-#if defined(_M_X64) || defined(_M_AMD64)
-#include <tmmintrin.h>
-
-static void ConvertBgraToNv12RangeSsse3(
-    const uint8_t* bgra,
-    int width,
-    int height,
-    uint8_t* nv12Dst,
-    size_t yStart,
-    size_t yEnd) noexcept
-{
-    const size_t w = static_cast<size_t>(width);
-    const size_t h = static_cast<size_t>(height);
-    const size_t srcStride = w * 4;
-    const size_t yPlaneSize = w * h;
-
-    uint8_t* yPlane = nv12Dst;
-    uint8_t* uvPlane = nv12Dst + yPlaneSize;
-
-    const __m128i zero = _mm_setzero_si128();
-    // 16B(4px)から B0,R0,B1,R1,B2,R2,B3,R3 を 8B へ集約
-    const __m128i shufBr4 = _mm_set_epi8(
-        -1, -1, -1, -1, -1, -1, -1, -1,
-        14, 12, 10,  8,  6,  4,  2,  0);
-    // 16B(4px)から G0,0,G1,0,G2,0,G3,0 を 8B へ集約
-    const __m128i shufG4 = _mm_set_epi8(
-        -1, -1, -1, -1, -1, -1, -1, -1,
-        -1, 13, -1,  9, -1,  5, -1,  1);
-
-    // _mm_maddubs_epi16 用: (B*25 + R*66) と (G*129 + 0*0)
-    // 符号あり int8 範囲内に収めるため、129 は (64 + 65) に分割してオーバーフローを回避
-    const __m128i coeffBr = _mm_set1_epi16(static_cast<short>(0x4219)); // hi=66(R), lo=25(B)
-    const __m128i coeffG1 = _mm_set1_epi16(static_cast<short>(0x0040)); // 64
-    const __m128i coeffG2 = _mm_set1_epi16(static_cast<short>(0x0041)); // 65
-    const __m128i bias32  = _mm_set1_epi32(128 + (16 << 8));
-    const __m128i yMin8   = _mm_set1_epi8(16);
-    const __m128i yMax8   = _mm_set1_epi8(static_cast<char>(235));
-
-    auto computeYRowSsse3 = [&](const uint8_t* srcRow, uint8_t* dstY) {
-        size_t x = 0;
-        for (; x + 7 < w; x += 8)
-        {
-            const __m128i p0 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(srcRow + x * 4));
-            const __m128i p1 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(srcRow + x * 4 + 16));
-
-            const __m128i br0 = _mm_shuffle_epi8(p0, shufBr4);
-            const __m128i br1 = _mm_shuffle_epi8(p1, shufBr4);
-            const __m128i br01 = _mm_unpacklo_epi64(br0, br1); // 8px の B,R 交互配置
-
-            const __m128i g0 = _mm_shuffle_epi8(p0, shufG4);
-            const __m128i g1 = _mm_shuffle_epi8(p1, shufG4);
-            const __m128i g01 = _mm_unpacklo_epi64(g0, g1);   // 8px の G,0 交互配置
-
-            const __m128i sumBr = _mm_maddubs_epi16(br01, coeffBr);
-            const __m128i sumG  = _mm_add_epi16(
-                _mm_maddubs_epi16(g01, coeffG1),
-                _mm_maddubs_epi16(g01, coeffG2));
-
-            const __m128i sumLo = _mm_unpacklo_epi16(sumBr, zero);
-            const __m128i sumHi = _mm_unpackhi_epi16(sumBr, zero);
-            const __m128i gLo   = _mm_unpacklo_epi16(sumG, zero);
-            const __m128i gHi   = _mm_unpackhi_epi16(sumG, zero);
-
-            const __m128i yLo = _mm_srli_epi32(_mm_add_epi32(_mm_add_epi32(sumLo, gLo), bias32), 8);
-            const __m128i yHi = _mm_srli_epi32(_mm_add_epi32(_mm_add_epi32(sumHi, gHi), bias32), 8);
-
-            __m128i y8 = _mm_packus_epi16(_mm_packs_epi32(yLo, yHi), zero);
-            y8 = _mm_max_epu8(y8, yMin8);
-            y8 = _mm_min_epu8(y8, yMax8);
-            _mm_storel_epi64(reinterpret_cast<__m128i*>(dstY + x), y8);
-        }
-
-        for (; x < w; ++x)
-        {
-            const size_t px = x * 4;
-            const int b = srcRow[px + 0], g = srcRow[px + 1], r = srcRow[px + 2];
-            dstY[x] = ClampRangeU8(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16, 16, 235);
-        }
-    };
-
-    for (size_t y = yStart; y < yEnd; y += 2)
-    {
-        const uint8_t* row0 = bgra + y * srcStride;
-        const uint8_t* row1 = (y + 1 < h) ? (row0 + srcStride) : row0;
-
-        uint8_t* yRow0 = yPlane + y * w;
-        uint8_t* yRow1 = yPlane + (y + 1 < h ? (y + 1) : y) * w;
-        uint8_t* uvRow = uvPlane + (y / 2) * w;
-
-        computeYRowSsse3(row0, yRow0);
-        if (y + 1 < h) computeYRowSsse3(row1, yRow1);
-
-        for (size_t x = 0; x + 1 < w; x += 2)
-        {
-            const size_t px0 = x * 4, px1 = (x + 1) * 4;
-            const int rAvg = (row0[px0 + 2] + row0[px1 + 2] + row1[px0 + 2] + row1[px1 + 2] + 2) >> 2;
-            const int gAvg = (row0[px0 + 1] + row0[px1 + 1] + row1[px0 + 1] + row1[px1 + 1] + 2) >> 2;
-            const int bAvg = (row0[px0 + 0] + row0[px1 + 0] + row1[px0 + 0] + row1[px1 + 0] + 2) >> 2;
-
-            uvRow[x + 0] = ClampRangeU8(((-38 * rAvg - 74 * gAvg + 112 * bAvg + 128) >> 8) + 128, 16, 240);
-            uvRow[x + 1] = ClampRangeU8(((112 * rAvg - 94 * gAvg - 18 * bAvg + 128) >> 8) + 128, 16, 240);
-        }
-    }
-}
-#endif
-*/
 
 static void ConvertBgraToNv12Range(
     const uint8_t* bgra,
@@ -223,20 +109,21 @@ static void ConvertBgraToNv12Range(
 {
     const size_t w = static_cast<size_t>(width);
     const size_t h = static_cast<size_t>(height);
+    if (w == 0 || h == 0 || yStart >= yEnd || yStart >= h) return;
+    const size_t clampedEnd = std::min(yEnd, h);
     const size_t srcStride = w * 4;
     const size_t yPlaneSize = w * h;
 
     uint8_t* yPlane = nv12Dst;
     uint8_t* uvPlane = nv12Dst + yPlaneSize;
 
-    #if defined(_M_X64) || defined(_M_AMD64)
+#if defined(_M_X64) || defined(_M_AMD64)
     if (width >= 16 && (width % 2) == 0 && (yStart % 2) == 0)
     {
-        //SSE2処理
         const __m128i zero = _mm_setzero_si128();
         const __m128i maskBr = _mm_set1_epi32(0x00FF00FF);
         const __m128i maskG  = _mm_set1_epi32(0x000000FF);
-        const __m128i yCoeffBr = _mm_set1_epi32(static_cast<int>(0x00420019u)); // lo16=25(B), hi16=66(R)
+        const __m128i yCoeffBr = _mm_set1_epi32(static_cast<int>(0x00420019u));
         const __m128i yCoeffG  = _mm_set1_epi16(129);
         const __m128i yBias32  = _mm_set1_epi32(128 + (16 << 8));
         const __m128i yMin8    = _mm_set1_epi8(16);
@@ -279,17 +166,20 @@ static void ConvertBgraToNv12Range(
             }
         };
 
-        for (size_t y = yStart; y < yEnd; y += 2)
+        for (size_t y = yStart; y < clampedEnd; y += 2)
         {
             const uint8_t* row0 = bgra + y * srcStride;
             const uint8_t* row1 = (y + 1 < h) ? (row0 + srcStride) : row0;
 
             uint8_t* yRow0 = yPlane + y * w;
-            uint8_t* yRow1 = yPlane + (y + 1 < h ? (y + 1) : y) * w;
             uint8_t* uvRow = uvPlane + (y / 2) * w;
 
             computeYRow(row0, yRow0);
-            if (y + 1 < h) computeYRow(row1, yRow1);
+            if (y + 1 < clampedEnd)
+            {
+                uint8_t* yRow1 = yPlane + (y + 1) * w;
+                computeYRow(row1, yRow1);
+            }
 
             for (size_t x = 0; x + 1 < w; x += 2)
             {
@@ -301,21 +191,17 @@ static void ConvertBgraToNv12Range(
                 uvRow[x + 0] = ClampRangeU8(((-38 * rAvg - 74 * gAvg + 112 * bAvg + 128) >> 8) + 128, 16, 240);
                 uvRow[x + 1] = ClampRangeU8(((112 * rAvg - 94 * gAvg - 18 * bAvg + 128) >> 8) + 128, 16, 240);
             }
-
         }
-
-//        ConvertBgraToNv12RangeSsse3(bgra, width, height, nv12Dst, yStart, yEnd);
         return;
     }
-    #endif
+#endif
 
-    for (size_t y = yStart; y < yEnd; y += 2)
+    for (size_t y = yStart; y < clampedEnd; y += 2)
     {
         const uint8_t* row0 = bgra + y * srcStride;
         const uint8_t* row1 = (y + 1 < h) ? (row0 + srcStride) : row0;
 
         uint8_t* yRow0 = yPlane + y * w;
-        uint8_t* yRow1 = yPlane + (y + 1 < h ? (y + 1) : y) * w;
         uint8_t* uvRow = uvPlane + (y / 2) * w;
 
         for (size_t x = 0; x < w; x += 2)
@@ -330,8 +216,12 @@ static void ConvertBgraToNv12Range(
 
             yRow0[x + 0] = ClampRangeU8(((66 * r00 + 129 * g00 + 25 * b00 + 128) >> 8) + 16, 16, 235);
             if (x + 1 < w) yRow0[x + 1] = ClampRangeU8(((66 * r01 + 129 * g01 + 25 * b01 + 128) >> 8) + 16, 16, 235);
-            yRow1[x + 0] = ClampRangeU8(((66 * r10 + 129 * g10 + 25 * b10 + 128) >> 8) + 16, 16, 235);
-            if (x + 1 < w) yRow1[x + 1] = ClampRangeU8(((66 * r11 + 129 * g11 + 25 * b11 + 128) >> 8) + 16, 16, 235);
+            if (y + 1 < clampedEnd)
+            {
+                uint8_t* yRow1 = yPlane + (y + 1) * w;
+                yRow1[x + 0] = ClampRangeU8(((66 * r10 + 129 * g10 + 25 * b10 + 128) >> 8) + 16, 16, 235);
+                if (x + 1 < w) yRow1[x + 1] = ClampRangeU8(((66 * r11 + 129 * g11 + 25 * b11 + 128) >> 8) + 16, 16, 235);
+            }
 
             const int rAvg = (r00 + r01 + r10 + r11 + 2) >> 2;
             const int gAvg = (g00 + g01 + g10 + g11 + 2) >> 2;
@@ -342,7 +232,6 @@ static void ConvertBgraToNv12Range(
         }
     }
 }
-
 
 struct Nv12WorkerPool
 {
@@ -977,6 +866,8 @@ static FrameRingBuffer g_ringBuffer;
 
 static constexpr int32_t kCaptureSlotCount = 2;
 
+struct MfMp4EncoderContext; // 追加
+
 struct CaptureSlot
 {
     CaptureState state;
@@ -985,6 +876,7 @@ struct CaptureSlot
     bool hasLastOptions = false;
     HRESULT lastCoInitHr = E_FAIL;
     std::atomic<bool> reconnecting{false};
+    MfMp4EncoderContext* encoderCtx = nullptr;
 };
 
 static std::array<CaptureSlot, kCaptureSlotCount> g_slots;
@@ -2553,9 +2445,9 @@ fail:
 
 struct AudioWaveSpec
 {
-    uint32_t samplesPerSec = 48000;
-    uint16_t channels = 2;
-    uint16_t bitsPerSample = 16;
+    uint32_t samplesPerSec = kDefaultAudioSampleRate;
+    uint16_t channels = kDefaultAudioChannels;
+    uint16_t bitsPerSample = kDefaultAudioBits;
     bool isFloat = false;
 };
 
@@ -3015,13 +2907,15 @@ struct MfMp4EncoderContext
     int64_t audioStartQpc = 0;
     bool hasAudioStartQpc = false;
 
+    bool audioGraphPrestarted = false;
+    bool hasLoggedFirstAudioPcm = false;
 
     bool hasFirstVideoFrameWritten = false;
     LARGE_INTEGER lastSyncLogQpc{};
-    uint64_t lastLoggedBucket = 0; // 60秒区切り判定用
-    int32_t audioSampleRate = 48000;
-    int32_t audioChannels = 2;
-    int32_t audioBitrateBps = 192000;
+    uint64_t lastLoggedBucket = 0;
+    int32_t audioSampleRate = static_cast<int32_t>(kDefaultAudioSampleRate);
+    int32_t audioChannels = static_cast<int32_t>(kDefaultAudioChannels);
+    int32_t audioBitrateBps = static_cast<int32_t>(kAudioBitrateBps);
 
     ComPtr<IMFSinkWriter> sinkWriter;
     ComPtr<IMFTransform> encoderTransform;
@@ -3032,11 +2926,98 @@ struct MfMp4EncoderContext
     UINT dxgiResetToken = 0;
 
     int32_t encoderEngine = CB_ENCODER_AUTO;
-    int32_t activeSlotIndex = -1; // Step 1: スロット別統計参照用
+    int32_t activeSlotIndex = -1;
 
     int32_t videoFpsNum = 60000;
     int32_t videoFpsDen = 1001;
+
+    // 調査用カウンタ
+    uint64_t audioOverflowDrops = 0;
+    uint64_t audioLeadTrimFrames = 0;
+    uint64_t audioChunksWritten = 0;
+    uint32_t dupStreak = 0;
+    uint32_t maxDupStreak = 0;
+    uint64_t dupBurstEvents = 0;
+
+    // 先行起動・実測オフセット（100ns / QPC）
+    bool audioGraphReadyForReuse = false;
+    LARGE_INTEGER audioPrestartQpc{};
+    bool hasAudioPrestartQpc = false;
+    LARGE_INTEGER firstAudioPcmQpc{};
+    bool hasFirstAudioPcmQpc = false;
+    int64_t measuredAudioLead100ns = 0;
+    uint64_t pendingSilencePadFrames = 0;
+    bool decidedInitialAudioPad = false;
 };
+
+struct ScopedComInit
+{
+    HRESULT hr = E_FAIL;
+    bool shouldUninit = false;
+
+    ScopedComInit()
+    {
+        hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        shouldUninit = SUCCEEDED(hr);
+    }
+
+    ~ScopedComInit()
+    {
+        if (shouldUninit)
+        {
+            CoUninitialize();
+        }
+    }
+};
+
+
+// 切り戻し用の互換エイリアス（不要になったらこの1行を消す）
+using MfEncoderContext = MfMp4EncoderContext;
+
+static void StopAndReleaseAudioGraph(MfMp4EncoderContext* ctx); // 追加
+static bool StartAudioCaptureGraph(MfMp4EncoderContext* ctx, int32_t audioDeviceIndex); // 追加
+
+
+static HRESULT PrestartAudioGraphForSlot(MfEncoderContext* ctx)
+{
+    if (!ctx) return E_POINTER;
+
+    char buf[256];
+    if (ctx->audioDeviceIndex < 0)
+    {
+        std::snprintf(buf, sizeof(buf), "[SYNC] stage=prestart_skip reason=no_audio_dev slot=%d\n", ctx->activeSlotIndex);
+        OutputDebugStringA(buf);
+        return S_FALSE;
+    }
+
+    if (ctx->audioGraphPrestarted || ctx->audioControl != nullptr)
+    {
+        std::snprintf(buf, sizeof(buf), "[SYNC] stage=prestart_skip reason=already_started audioIdx=%d\n", ctx->audioDeviceIndex);
+        OutputDebugStringA(buf);
+        return S_OK;
+    }
+
+    ScopedComInit comInit;
+    ctx->acceptAudioPcm.store(true, std::memory_order_release);
+    if (!StartAudioCaptureGraph(ctx, ctx->audioDeviceIndex))
+    {
+        ctx->acceptAudioPcm.store(false, std::memory_order_release);
+        StopAndReleaseAudioGraph(ctx);
+        std::snprintf(buf, sizeof(buf), "[SYNC] stage=prestart_fail audioIdx=%d\n", ctx->audioDeviceIndex);
+        OutputDebugStringA(buf);
+        return E_FAIL;
+    }
+
+    QueryPerformanceCounter(&ctx->audioPrestartQpc);
+    ctx->hasAudioPrestartQpc = true;
+    ctx->audioGraphReadyForReuse = true;
+    ctx->hasAudioStream = true;
+    ctx->audioGraphPrestarted = true;
+
+    std::snprintf(buf, sizeof(buf), "[SYNC] stage=prestart_ok audioIdx=%d slot=%d\n", ctx->audioDeviceIndex, ctx->activeSlotIndex);
+    OutputDebugStringA(buf);
+    return S_OK;
+}
 
 static int64_t ElapsedHundredNsSinceStart(MfMp4EncoderContext* ctx)
 {
@@ -3162,8 +3143,6 @@ static void OnCapturedAudioPcm(void* userCtx, const uint8_t* data, size_t bytes,
     if (!ctx || !data || bytes == 0) return;
     if (!ctx->acceptAudioPcm.load(std::memory_order_acquire)) return;
 
-    if (!ctx->hasFirstVideoFrameWritten) return; // 映像1フレーム目確定前は溜め込まない
-
     const uint32_t targetRate = (ctx->audioSampleRate > 0)
         ? static_cast<uint32_t>(ctx->audioSampleRate)
         : kDefaultAudioSampleRate;
@@ -3176,7 +3155,30 @@ static void OnCapturedAudioPcm(void* userCtx, const uint8_t* data, size_t bytes,
     if (converted.empty()) return;
 
     std::lock_guard<std::mutex> lock(ctx->audioMtx);
-    // 過大な遅延蓄積を防ぐ上限（約2秒分・チャンネル境界を維持）
+    if (!ctx->hasFirstAudioPcmQpc)
+    {
+        QueryPerformanceCounter(&ctx->firstAudioPcmQpc);
+        ctx->hasFirstAudioPcmQpc = true;
+    }
+
+    if (!ctx->hasLoggedFirstAudioPcm && ctx->hasRecordStartQpc && ctx->qpcFreq.QuadPart > 0)
+    {
+        ctx->hasLoggedFirstAudioPcm = true;
+        const double firstAudioDelayMs =
+            static_cast<double>(ElapsedHundredNsSinceStart(ctx)) / 10000.0;
+        char audFirstBuf[256];
+        std::snprintf(audFirstBuf, sizeof(audFirstBuf),
+            "[SYNC] stage=first_audio delayMs=%.1f prestarted=%d src=%uHz/%uch/%ubit (%s) bytes=%zu\n",
+            firstAudioDelayMs,
+            ctx->audioGraphPrestarted ? 1 : 0,
+            spec.samplesPerSec,
+            spec.channels,
+            spec.bitsPerSample,
+            spec.isFloat ? "float" : "int",
+            bytes);
+        OutputDebugStringA(audFirstBuf);
+    }
+
     const size_t maxQueuedSamples = static_cast<size_t>(targetRate) * static_cast<size_t>(targetChannels) * 2U;
     if (ctx->pcmQueue.size() + converted.size() > maxQueuedSamples)
     {
@@ -3184,6 +3186,7 @@ static void OnCapturedAudioPcm(void* userCtx, const uint8_t* data, size_t bytes,
         const size_t ch = static_cast<size_t>(targetChannels);
         const size_t dropSamples = std::min(ctx->pcmQueue.size(), ((overflow + ch - 1U) / ch) * ch);
         ctx->pcmQueue.erase(ctx->pcmQueue.begin(), ctx->pcmQueue.begin() + dropSamples);
+        ctx->audioOverflowDrops++;
     }
     ctx->pcmQueue.insert(ctx->pcmQueue.end(), converted.begin(), converted.end());
 }
@@ -3225,6 +3228,42 @@ static void StopAndReleaseAudioGraph(MfMp4EncoderContext* ctx)
     SafeRelease(ctx->audioControl);
     SafeRelease(ctx->audioBuilder);
     SafeRelease(ctx->audioGraph);
+
+    ctx->audioGraphPrestarted = false;
+    ctx->audioGraphReadyForReuse = false;
+    ctx->hasAudioPrestartQpc = false;
+    ctx->hasFirstAudioPcmQpc = false;
+}
+
+static void ComputeInitialSilencePadding(MfMp4EncoderContext* ctx)
+{
+    constexpr int64_t kMaxSilencePad100ns = 1000LL * 10'000LL; // 必要なら上限を緩和（例: 1000ms）
+    if (!ctx || ctx->decidedInitialAudioPad || !ctx->hasRecordStartQpc || ctx->qpcFreq.QuadPart <= 0)
+        return;
+
+    ctx->decidedInitialAudioPad = true;
+    int64_t pad100ns = 0;
+
+    if (ctx->hasFirstAudioPcmQpc)
+    {
+        const int64_t diff100ns = static_cast<int64_t>(
+            std::llround(static_cast<double>(ctx->firstAudioPcmQpc.QuadPart - ctx->recordStartQpc.QuadPart) *
+                         10'000'000.0 / static_cast<double>(ctx->qpcFreq.QuadPart)));
+        if (diff100ns > 0)
+        {
+            pad100ns = std::min(diff100ns, kMaxSilencePad100ns);
+        }
+    }
+    else if (!ctx->audioGraphPrestarted)
+    {
+        pad100ns = 60LL * 10'000LL;
+    }
+
+    const uint32_t sampleRate = (ctx->audioSampleRate > 0)
+        ? static_cast<uint32_t>(ctx->audioSampleRate)
+        : kDefaultAudioSampleRate;
+    ctx->measuredAudioLead100ns = pad100ns;
+    ctx->pendingSilencePadFrames = static_cast<uint64_t>((pad100ns * sampleRate) / 10'000'000LL);
 }
 
 static bool StartAudioCaptureGraph(MfMp4EncoderContext* ctx, int32_t audioDeviceIndex)
@@ -3310,33 +3349,15 @@ static int64_t ComputeAudioSyncOffset100ns(int32_t fpsNum, int32_t fpsDen) noexc
 static void FlushAudioSamplesUpToClock(MfMp4EncoderContext* ctx, bool flushRemaining)
 {
     if (!ctx || !ctx->hasAudioStream || !ctx->sinkWriter || !ctx->hasRecordStartQpc) return;
-
     if (!ctx->hasFirstVideoFrameWritten) return;
 
     const uint32_t sampleRate = (ctx->audioSampleRate > 0) ? static_cast<uint32_t>(ctx->audioSampleRate) : kDefaultAudioSampleRate;
     const uint32_t channels   = (ctx->audioChannels > 0)   ? static_cast<uint32_t>(ctx->audioChannels)   : kDefaultAudioChannels;
     const uint32_t blockAlign = channels * sizeof(int16_t);
     constexpr uint32_t kChunkFrames = 1024;
-    const uint32_t chunkSamples = kChunkFrames * channels;
-    const uint32_t chunkBytes = kChunkFrames * blockAlign;
 
     const int64_t elapsed100ns = ElapsedHundredNsSinceStart(ctx);
-
-    // [追加] 60秒ごとの [SYNC] stage=periodic ログ
     const uint64_t bucket = static_cast<uint64_t>(std::max<int64_t>(0, elapsed100ns) / 600'000'000LL);
-    if (bucket > ctx->lastLoggedBucket)
-    {
-        ctx->lastLoggedBucket = bucket;
-        QueryPerformanceCounter(&ctx->lastSyncLogQpc);
-        char syncBuf[256];
-        std::snprintf(syncBuf, sizeof(syncBuf),
-            "[SYNC] stage=periodic bucket=%llu elapsedMs=%.1f emittedSamples=%llu\n",
-            static_cast<unsigned long long>(bucket),
-            elapsed100ns / 10000.0,
-            static_cast<unsigned long long>(ctx->emittedAudioSamplesPerCh));
-        OutputDebugStringA(syncBuf);
-    }
-
 
     const int64_t audioOffset100ns = ComputeAudioSyncOffset100ns(ctx->videoFpsNum, ctx->videoFpsDen);
     const int64_t audioElapsed100ns = elapsed100ns - audioOffset100ns;
@@ -3344,8 +3365,8 @@ static void FlushAudioSamplesUpToClock(MfMp4EncoderContext* ctx, bool flushRemai
         std::max<int64_t>(0, (audioElapsed100ns * static_cast<int64_t>(sampleRate)) / 10'000'000LL));
 
     std::lock_guard<std::mutex> lock(ctx->audioMtx);
+    ComputeInitialSilencePadding(ctx);
 
-    // クロックに対して音声キューが極端に先行している場合（> 250ms）は古いPCMを間引いて同期復帰
     const uint64_t maxLeadFrames = sampleRate / 4;
     const uint64_t queuedFramesNow = ctx->pcmQueue.size() / channels;
     if (!flushRemaining && (ctx->emittedAudioSamplesPerCh + queuedFramesNow) > targetFramesByClock + maxLeadFrames)
@@ -3353,44 +3374,63 @@ static void FlushAudioSamplesUpToClock(MfMp4EncoderContext* ctx, bool flushRemai
         const uint64_t excessFrames = (ctx->emittedAudioSamplesPerCh + queuedFramesNow) - (targetFramesByClock + maxLeadFrames);
         const size_t dropFrames = static_cast<size_t>(std::min<uint64_t>(queuedFramesNow, excessFrames));
         ctx->pcmQueue.erase(ctx->pcmQueue.begin(), ctx->pcmQueue.begin() + dropFrames * channels);
+        ctx->audioLeadTrimFrames += dropFrames;
     }
 
     int chunksThisCall = 0;
-    constexpr int kMaxChunksPerCall = 8; // 1回のフラッシュでの大量バーストを抑制
+    constexpr int kMaxChunksPerCall = 8;
 
     while (true)
     {
-        uint64_t queuedFrames = ctx->pcmQueue.size() / channels;
-        if (!flushRemaining && ctx->emittedAudioSamplesPerCh + kChunkFrames > targetFramesByClock)
-            break;
-        if (!flushRemaining && queuedFrames < kChunkFrames)
-            break;
-        if (flushRemaining && queuedFrames == 0)
+        if (!flushRemaining && chunksThisCall >= kMaxChunksPerCall)
             break;
 
-        size_t takeFrames = std::min<size_t>(kChunkFrames, queuedFrames);
-        std::vector<int16_t> chunk(chunkSamples, 0);
-        if (takeFrames > 0)
+        const uint64_t queuedFrames = ctx->pcmQueue.size() / channels;
+        const uint64_t availableFrames = ctx->pendingSilencePadFrames + queuedFrames;
+
+        if (!flushRemaining && ctx->emittedAudioSamplesPerCh + kChunkFrames > targetFramesByClock)
+            break;
+        if (!flushRemaining && availableFrames < kChunkFrames)
+            break;
+        if (flushRemaining && availableFrames == 0)
+            break;
+
+        const size_t takeFrames = flushRemaining
+            ? static_cast<size_t>(std::min<uint64_t>(kChunkFrames, availableFrames))
+            : kChunkFrames;
+        const uint32_t outBytes = static_cast<uint32_t>(takeFrames * blockAlign);
+
+        std::vector<int16_t> chunk(takeFrames * channels, 0);
+        size_t offsetFrames = 0;
+        if (ctx->pendingSilencePadFrames > 0)
         {
-            std::memcpy(chunk.data(), ctx->pcmQueue.data(), takeFrames * blockAlign);
-            ctx->pcmQueue.erase(ctx->pcmQueue.begin(), ctx->pcmQueue.begin() + takeFrames * channels);
+            const size_t padTake = static_cast<size_t>(std::min<uint64_t>(takeFrames, ctx->pendingSilencePadFrames));
+            ctx->pendingSilencePadFrames -= padTake;
+            offsetFrames = padTake;
+        }
+        if (takeFrames > offsetFrames)
+        {
+            const size_t pcmTake = takeFrames - offsetFrames;
+            const size_t copyBytes = pcmTake * blockAlign;
+            std::memcpy(chunk.data() + offsetFrames * channels, ctx->pcmQueue.data(), copyBytes);
+            ctx->pcmQueue.erase(ctx->pcmQueue.begin(), ctx->pcmQueue.begin() + pcmTake * channels);
         }
 
         const int64_t pts100ns = static_cast<int64_t>(
             (ctx->emittedAudioSamplesPerCh * 10'000'000ULL) / sampleRate);
         const int64_t nextPts100ns = static_cast<int64_t>(
-            ((ctx->emittedAudioSamplesPerCh + kChunkFrames) * 10'000'000ULL) / sampleRate);
+            ((ctx->emittedAudioSamplesPerCh + takeFrames) * 10'000'000ULL) / sampleRate);
         const int64_t dur100ns = std::max<int64_t>(1, nextPts100ns - pts100ns);
 
         ComPtr<IMFMediaBuffer> buf;
-        if (FAILED(MFCreateMemoryBuffer(chunkBytes, &buf))) break;
+        if (FAILED(MFCreateMemoryBuffer(outBytes, &buf))) break;
 
         BYTE* dst = nullptr;
         if (SUCCEEDED(buf->Lock(&dst, nullptr, nullptr)))
         {
-            std::memcpy(dst, chunk.data(), chunkBytes);
+            std::memcpy(dst, chunk.data(), outBytes);
             buf->Unlock();
-            buf->SetCurrentLength(chunkBytes);
+            buf->SetCurrentLength(outBytes);
         }
 
         ComPtr<IMFSample> sample;
@@ -3400,8 +3440,38 @@ static void FlushAudioSamplesUpToClock(MfMp4EncoderContext* ctx, bool flushRemai
         if (FAILED(sample->SetSampleDuration(dur100ns))) break;
         if (FAILED(ctx->sinkWriter->WriteSample(ctx->audioStreamIndex, sample.Get()))) break;
 
-        ctx->emittedAudioSamplesPerCh += kChunkFrames;
+        ctx->emittedAudioSamplesPerCh += takeFrames;
+        ctx->audioChunksWritten++;
         chunksThisCall++;
+    }
+
+    const size_t queuedSamplesSnap = ctx->pcmQueue.size();
+    const uint64_t emittedSamplesSnap = ctx->emittedAudioSamplesPerCh;
+
+    if (bucket > ctx->lastLoggedBucket)
+    {
+        ctx->lastLoggedBucket = bucket;
+        QueryPerformanceCounter(&ctx->lastSyncLogQpc);
+
+        const double videoPtsMs = ctx->hasVideoPts ? (ctx->lastVideoPts100ns / 10000.0) : 0.0;
+        const double audioPtsMs = (static_cast<double>(emittedSamplesSnap) * 1000.0) /
+                                  static_cast<double>(sampleRate);
+
+        char syncBuf[384];
+        std::snprintf(syncBuf, sizeof(syncBuf),
+            "[SYNC] stage=periodic bucket=%llu videoPtsMs=%.1f audioPtsMs=%.1f elapsedQpcMs=%.1f pcmQueueCount=%zu ch=%u audDrop=%llu audTrim=%llu audChunks=%llu dupBurst=%llu maxDup=%u\n",
+            static_cast<unsigned long long>(bucket),
+            videoPtsMs,
+            audioPtsMs,
+            elapsed100ns / 10000.0,
+            queuedSamplesSnap,
+            channels,
+            static_cast<unsigned long long>(ctx->audioOverflowDrops),
+            static_cast<unsigned long long>(ctx->audioLeadTrimFrames),
+            static_cast<unsigned long long>(ctx->audioChunksWritten),
+            static_cast<unsigned long long>(ctx->dupBurstEvents),
+            ctx->maxDupStreak);
+        OutputDebugStringA(syncBuf);
     }
 }
 
@@ -3575,6 +3645,51 @@ static ComPtr<IMFActivate> FindEncoderActivate(UINT32 flags, bool preferIntelQsv
     return chosen;
 }
 
+static bool TryApplyLowLatencySettings(IMFTransform* transform)
+{
+    if (!transform) return false;
+
+    ComPtr<ICodecAPI> codecApi;
+    if (FAILED(transform->QueryInterface(IID_PPV_ARGS(&codecApi))) || !codecApi)
+    {
+        return false;
+    }
+
+    bool appliedAny = false;
+
+    auto trySetUi4 = [&](const GUID& guid, ULONG val, const char* label) {
+        if (codecApi->IsSupported(&guid) != S_OK) return;
+        VARIANT v{};
+        VariantInit(&v);
+        v.vt = VT_UI4;
+        v.ulVal = val;
+        const HRESULT hr = codecApi->SetValue(&guid, &v);
+        std::printf("[CaptureBridge][MF] Set %s=%lu hr=0x%08lX\n",
+            label, static_cast<unsigned long>(val), static_cast<unsigned long>(hr));
+        if (SUCCEEDED(hr)) appliedAny = true;
+        VariantClear(&v);
+    };
+
+    auto trySetBool = [&](const GUID& guid, bool enabled, const char* label) {
+        if (codecApi->IsSupported(&guid) != S_OK) return;
+        VARIANT v{};
+        VariantInit(&v);
+        v.vt = VT_BOOL;
+        v.boolVal = enabled ? VARIANT_TRUE : VARIANT_FALSE;
+        const HRESULT hr = codecApi->SetValue(&guid, &v);
+        std::printf("[CaptureBridge][MF] Set %s=%d hr=0x%08lX\n",
+            label, enabled ? 1 : 0, static_cast<unsigned long>(hr));
+        if (SUCCEEDED(hr)) appliedAny = true;
+        VariantClear(&v);
+    };
+
+    trySetBool(CODECAPI_AVLowLatencyMode, true, "LowLatencyMode");
+    trySetUi4(CODECAPI_AVEncMPVGOPSize, 0, "GOPSize(0)");
+    trySetUi4(CODECAPI_AVEncVideoMaxNumRefFrame, 1, "MaxNumRefFrame");
+
+    return appliedAny;
+}
+
 static bool TryApplyQualitySettings(IMFTransform* transform, int fixedQuality)
 {
     if (!transform) return false;
@@ -3612,6 +3727,7 @@ static bool TryApplyQualitySettings(IMFTransform* transform, int fixedQuality)
     }
     VariantClear(&qVar);
 
+    TryApplyLowLatencySettings(transform);
     return appliedAny;
 }
 
@@ -3699,7 +3815,7 @@ static void ConvertI420ToNv12Direct(
 static void CleanupMfContext(MfMp4EncoderContext* ctx)
 {
     if (!ctx) return;
-    ctx->acceptAudioPcm.store(false, std::memory_order_release); // ★ ここを追加
+    ctx->acceptAudioPcm.store(false, std::memory_order_release);
     ctx->writingStarted = false;
     ctx->hasAudioStream = false;
     ctx->audioStreamIndex = MF_SINK_WRITER_INVALID_STREAM_INDEX;
@@ -3707,6 +3823,19 @@ static void CleanupMfContext(MfMp4EncoderContext* ctx)
     ctx->lastVideoPts100ns = 0;
     ctx->hasVideoPts = false;
     ctx->emittedAudioSamplesPerCh = 0;
+
+    ctx->audioOverflowDrops = 0;
+    ctx->audioLeadTrimFrames = 0;
+    ctx->audioChunksWritten = 0;
+    ctx->dupStreak = 0;
+    ctx->maxDupStreak = 0;
+    ctx->dupBurstEvents = 0;
+
+    ctx->audioGraphPrestarted = false;
+    ctx->hasLoggedFirstAudioPcm = false;
+    ctx->measuredAudioLead100ns = 0;
+    ctx->pendingSilencePadFrames = 0;
+    ctx->decidedInitialAudioPad = false;
 
     ctx->hasFirstVideoFrameWritten = false;
     ctx->lastSyncLogQpc = {};
@@ -4479,25 +4608,6 @@ static bool IsMjpgFourcc(uint32_t fcc) noexcept
            fcc == 0x67706A6D /* 'mjpg' */;
 }
 
-struct ScopedComInit
-{
-    HRESULT hr = E_FAIL;
-    bool shouldUninit = false;
-
-    ScopedComInit()
-    {
-        hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        shouldUninit = SUCCEEDED(hr);
-    }
-
-    ~ScopedComInit()
-    {
-        if (shouldUninit)
-        {
-            CoUninitialize();
-        }
-    }
-};
 
 static bool DecodeMjpgToBgra(
     const uint8_t* jpgData,
@@ -5231,18 +5341,50 @@ CB_API int32_t cb_mf_encoder_start(
     }
 
     std::lock_guard<std::mutex> lock(ctx->mtx);
-    CleanupMfContext(ctx);
+
+    const bool keepPrestartedAudio =
+        ctx->audioGraphPrestarted &&
+        ctx->audioControl != nullptr &&
+        ctx->audioDeviceIndex >= 0;
+
+    if (!keepPrestartedAudio)
+    {
+        CleanupMfContext(ctx);
+    }
+    else
+    {
+        ctx->writingStarted = false;
+        ctx->hasAudioStream = true;
+        ctx->audioStreamIndex = MF_SINK_WRITER_INVALID_STREAM_INDEX;
+        ctx->hasRecordStartQpc = false;
+        ctx->lastVideoPts100ns = 0;
+        ctx->hasVideoPts = false;
+        ctx->emittedAudioSamplesPerCh = 0;
+        ctx->hasFirstVideoFrameWritten = false;
+        ctx->lastLoggedBucket = 0;
+        ctx->measuredAudioLead100ns = 0;
+        ctx->pendingSilencePadFrames = 0;
+        ctx->decidedInitialAudioPad = false;
+        ctx->encoderTransform.Reset();
+        ctx->sinkWriter.Reset();
+        ctx->dxgiDeviceManager.Reset();
+        ctx->d3dContext.Reset();
+        ctx->d3dDevice.Reset();
+        ctx->dxgiResetToken = 0;
+    }
 
     HRESULT hr = MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET);
-    if (FAILED(hr)) return hr;
+    if (FAILED(hr))
+    {
+        CleanupMfContext(ctx);
+        return hr;
+    }
     ctx->mfStarted = true;
 
     ctx->width = width;
     ctx->height = height;
-
     ctx->videoFpsNum = (fpsNum > 0) ? fpsNum : 60000;
     ctx->videoFpsDen = (fpsDen > 0) ? fpsDen : 1001;
-
     ctx->nv12Buffer.resize(static_cast<size_t>(width) * height * 3 / 2);
     ctx->encoderName = L"SinkWriter Auto";
 
@@ -5266,10 +5408,11 @@ CB_API int32_t cb_mf_encoder_start(
         : matchedName;
 
     ComPtr<IMFAttributes> writerAttrs;
-    if (SUCCEEDED(MFCreateAttributes(&writerAttrs, 3)) && writerAttrs)
+    if (SUCCEEDED(MFCreateAttributes(&writerAttrs, 4)) && writerAttrs)
     {
         writerAttrs->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, useHw ? TRUE : FALSE);
         writerAttrs->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
+        writerAttrs->SetUINT32(MF_LOW_LATENCY, TRUE);
 
         if (effectiveKind == CB_ENCODER_QSV)
         {
@@ -5296,13 +5439,12 @@ CB_API int32_t cb_mf_encoder_start(
     const UINT32 num = static_cast<UINT32>((std::max)(1, fpsNum));
     const UINT32 den = static_cast<UINT32>((std::max)(1, fpsDen));
     const double effFps = static_cast<double>(num) / static_cast<double>(den);
-
     const int qClamped = std::clamp(fixedQuality, 0, 100);
     const double bps = static_cast<double>(ComputeH264BitrateBps(width, height, effFps, qClamped));
 
     ctx->videoStreamIndex = 0;
     ctx->audioStreamIndex = MF_SINK_WRITER_INVALID_STREAM_INDEX;
-    ctx->hasAudioStream = false;
+    ctx->hasAudioStream = keepPrestartedAudio;
     ctx->emittedAudioSamplesPerCh = 0;
 
     ComPtr<IMFMediaType> outType;
@@ -5338,19 +5480,12 @@ CB_API int32_t cb_mf_encoder_start(
         return hr;
     }
 
-    // 音声デバイスが指定されている場合、AAC ストリームを追加（設定済みの rate / ch / bitrate を反映）
     if (ctx->audioDeviceIndex >= 0)
     {
-        const UINT32 audioRate = (ctx->audioSampleRate > 0)
-            ? static_cast<UINT32>(ctx->audioSampleRate)
-            : kDefaultAudioSampleRate;
-        const UINT32 audioChannels = (ctx->audioChannels > 0)
-            ? static_cast<UINT32>(ctx->audioChannels)
-            : kDefaultAudioChannels;
+        const UINT32 audioRate = (ctx->audioSampleRate > 0) ? static_cast<UINT32>(ctx->audioSampleRate) : kDefaultAudioSampleRate;
+        const UINT32 audioChannels = (ctx->audioChannels > 0) ? static_cast<UINT32>(ctx->audioChannels) : kDefaultAudioChannels;
         constexpr UINT32 audioBits = kDefaultAudioBits;
-        const UINT32 audioAvgBytesPerSec = (ctx->audioBitrateBps > 0)
-            ? static_cast<UINT32>(ctx->audioBitrateBps) / 8U
-            : kAudioAvgBytesPerSec;
+        const UINT32 audioAvgBytesPerSec = (ctx->audioBitrateBps > 0) ? static_cast<UINT32>(ctx->audioBitrateBps) / 8U : kAudioAvgBytesPerSec;
         const UINT32 audioBlockAlign = audioChannels * (audioBits / 8U);
 
         ComPtr<IMFMediaType> audioOutType;
@@ -5374,9 +5509,8 @@ CB_API int32_t cb_mf_encoder_start(
         if (SUCCEEDED(hrAud)) hrAud = audioInType->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, audioRate * audioBlockAlign);
         if (SUCCEEDED(hrAud)) hrAud = ctx->sinkWriter->SetInputMediaType(ctx->audioStreamIndex, audioInType.Get(), nullptr);
 
-        // StartAudioCaptureGraph 呼び出し前に受け入れフラグを有効化
         ctx->acceptAudioPcm.store(true, std::memory_order_release);
-        if (SUCCEEDED(hrAud) && StartAudioCaptureGraph(ctx, ctx->audioDeviceIndex))
+        if (SUCCEEDED(hrAud) && (keepPrestartedAudio || StartAudioCaptureGraph(ctx, ctx->audioDeviceIndex)))
         {
             ctx->hasAudioStream = true;
         }
@@ -5389,7 +5523,6 @@ CB_API int32_t cb_mf_encoder_start(
         }
     }
 
-    // SinkWriter 内部に組み込まれたエンコーダ MFT を取得して品質固定 (ICodecAPI) を設定
     ComPtr<IMFSinkWriterEx> sinkWriterEx;
     if (SUCCEEDED(ctx->sinkWriter.As(&sinkWriterEx)) && sinkWriterEx)
     {
@@ -5420,24 +5553,7 @@ CB_API int32_t cb_mf_encoder_start(
         }
     }
 
-    {
-        wchar_t dbgEnc[512];
-        std::swprintf(
-            dbgEnc, _countof(dbgEnc),
-            L"[CB-EncStart] engineReq=%d effective=%d useHw=%d d3dMgr=%p encoder=\"%s\" %dx%d %u/%ufps q=%d bps=%.0f aud=%dHz/%dch/%dbps\n",
-            static_cast<int>(ctx->encoderEngine),
-            static_cast<int>(effectiveKind),
-            useHw ? 1 : 0,
-            static_cast<void*>(ctx->dxgiDeviceManager.Get()),
-            ctx->encoderName.c_str(),
-            width, height, num, den, qClamped, bps,
-            ctx->audioSampleRate, ctx->audioChannels, ctx->audioBitrateBps);
-        OutputDebugStringW(dbgEnc);
-    }
-
     hr = ctx->sinkWriter->BeginWriting();
-    OutputDebugStringA("[SYNC] stage=start\n");
-
     if (FAILED(hr))
     {
         CleanupMfContext(ctx);
@@ -5445,6 +5561,7 @@ CB_API int32_t cb_mf_encoder_start(
     }
 
     ctx->writingStarted = true;
+    OutputDebugStringA("[SYNC] stage=start\n");
     return S_OK;
 }
 
@@ -5484,7 +5601,9 @@ CB_API int32_t cb_mf_encoder_write_bgra(
     if (SUCCEEDED(hr)) hr = sample->SetSampleTime(ptsHundredNs);
     if (SUCCEEDED(hr)) hr = sample->SetSampleDuration(durationHundredNs);
 
-    if (!ctx->hasFirstVideoFrameWritten)
+    const bool isFirstFrame = !ctx->hasFirstVideoFrameWritten;
+    if (SUCCEEDED(hr)) hr = ctx->sinkWriter->WriteSample(ctx->videoStreamIndex, sample.Get());
+    if (SUCCEEDED(hr) && isFirstFrame)
     {
         QueryPerformanceFrequency(&ctx->qpcFreq);
         QueryPerformanceCounter(&ctx->recordStartQpc);
@@ -5492,21 +5611,16 @@ CB_API int32_t cb_mf_encoder_write_bgra(
         ctx->hasRecordStartQpc = true;
         ctx->hasFirstVideoFrameWritten = true;
         ctx->lastLoggedBucket = 0;
-
-        {
-            std::lock_guard<std::mutex> alock(ctx->audioMtx);
-            ctx->pcmQueue.clear();
-        }
         ctx->emittedAudioSamplesPerCh = 0;
-
-        char syncBuf[256];
-        std::snprintf(syncBuf, sizeof(syncBuf),
-            "[SYNC] stage=first_frame videoPtsMs=%.1f audioPtsMs=%.1f elapsedQpcMs=0.0 pcmQueueCount=0\n",
-            ptsHundredNs / 10000.0, 0.0);
-        OutputDebugStringA(syncBuf);
+        ctx->decidedInitialAudioPad = false;
+        ctx->pendingSilencePadFrames = 0;
     }
 
-    if (SUCCEEDED(hr)) hr = ctx->sinkWriter->WriteSample(ctx->videoStreamIndex, sample.Get());
+    if (SUCCEEDED(hr))
+    {
+        ctx->lastVideoPts100ns = std::max(ctx->lastVideoPts100ns, ptsHundredNs + durationHundredNs);
+        ctx->hasVideoPts = true;
+    }
 
     if (SUCCEEDED(hr) && ctx->hasAudioStream)
     {
@@ -5531,6 +5645,29 @@ CB_API int32_t cb_mf_encoder_stop(void* handle)
             FlushAudioSamplesUpToClock(ctx, true);
         }
         hr = ctx->sinkWriter->Finalize();
+
+const uint32_t sampleRate = (ctx->audioSampleRate > 0)
+    ? static_cast<uint32_t>(ctx->audioSampleRate)
+    : kDefaultAudioSampleRate;
+const double videoPtsMs = ctx->hasVideoPts ? (ctx->lastVideoPts100ns / 10000.0) : 0.0;
+const double audioPtsMs = (static_cast<double>(ctx->emittedAudioSamplesPerCh) * 1000.0) /
+                          static_cast<double>(sampleRate);
+size_t queuedSamples = 0;
+{
+    std::lock_guard<std::mutex> alock(ctx->audioMtx);
+    queuedSamples = ctx->pcmQueue.size();
+}
+
+char stopBuf[384];
+std::snprintf(stopBuf, sizeof(stopBuf),
+    "[SYNC] stage=stop hr=0x%08lX videoPtsMs=%.1f audioPtsMs=%.1f pcmQueueCount=%zu audDrop=%llu audTrim=%llu maxDup=%u\n",
+    static_cast<unsigned long>(hr), videoPtsMs, audioPtsMs, queuedSamples,
+    static_cast<unsigned long long>(ctx->audioOverflowDrops),
+    static_cast<unsigned long long>(ctx->audioLeadTrimFrames),
+    ctx->maxDupStreak);
+OutputDebugStringA(stopBuf);
+
+
     }
     CleanupMfContext(ctx);
     return hr;
@@ -5713,7 +5850,7 @@ CB_API int32_t cb_copy_latest_raw_frame_ex(
 
         BYTE* dst = nullptr;
         hr = buffer->Lock(&dst, nullptr, nullptr);
-        if (FAILED(hr) || !dst) return hr;
+        if (FAILED(hr) || !dst) return FAILED(hr) ? hr : E_POINTER;
 
 double frameDecMs = 0.0;
 double frameYuvMs = 0.0;
@@ -5784,12 +5921,12 @@ double frameYuvMs = 0.0;
             ? ctx->lastVideoPts100ns
             : std::max<int64_t>(0, ptsHundredNs);
 
-//        if (SUCCEEDED(hr)) hr = sample->SetSampleTime(ptsHundredNs);
-//        if (SUCCEEDED(hr)) hr = sample->SetSampleDuration(durationHundredNs);
         if (SUCCEEDED(hr)) hr = sample->SetSampleTime(safePts);
         if (SUCCEEDED(hr)) hr = sample->SetSampleDuration(safeDur);
 
-        if (!ctx->hasFirstVideoFrameWritten)
+        const bool isFirstFrame = !ctx->hasFirstVideoFrameWritten;
+        if (SUCCEEDED(hr)) hr = ctx->sinkWriter->WriteSample(ctx->videoStreamIndex, sample.Get());
+        if (SUCCEEDED(hr) && isFirstFrame)
         {
             QueryPerformanceFrequency(&ctx->qpcFreq);
             QueryPerformanceCounter(&ctx->recordStartQpc);
@@ -5798,24 +5935,33 @@ double frameYuvMs = 0.0;
             ctx->hasFirstVideoFrameWritten = true;
             ctx->lastLoggedBucket = 0;
 
+            /*
             {
                 std::lock_guard<std::mutex> alock(ctx->audioMtx);
                 ctx->pcmQueue.clear();
             }
+            */
+           
             ctx->emittedAudioSamplesPerCh = 0;
+
+            const uint32_t sampleRate = (ctx->audioSampleRate > 0)
+                ? static_cast<uint32_t>(ctx->audioSampleRate)
+                : kDefaultAudioSampleRate;
+            const double audioPtsMs =
+                (static_cast<double>(ctx->emittedAudioSamplesPerCh) * 1000.0) /
+                static_cast<double>(sampleRate);
 
             char syncBuf[256];
             std::snprintf(syncBuf, sizeof(syncBuf),
                 "[SYNC] stage=first_frame videoPtsMs=%.1f audioPtsMs=%.1f elapsedQpcMs=0.0 pcmQueueCount=0\n",
-                ptsHundredNs / 10000.0, 0.0);
+                safePts / 10000.0,
+                audioPtsMs);
             OutputDebugStringA(syncBuf);
         }
 
-
-        if (SUCCEEDED(hr)) hr = ctx->sinkWriter->WriteSample(ctx->videoStreamIndex, sample.Get());
         if (SUCCEEDED(hr))
         {
-            ctx->lastVideoPts100ns = std::max(ctx->lastVideoPts100ns, ptsHundredNs + durationHundredNs);
+            ctx->lastVideoPts100ns = std::max(ctx->lastVideoPts100ns, safePts + safeDur);
             ctx->hasVideoPts = true;
         }
         QueryPerformanceCounter(&t2);
@@ -5833,6 +5979,15 @@ double frameYuvMs = 0.0;
         static thread_local uint64_t s_prevDrop = 0;
         static thread_local int32_t s_prevSlot = -999;
 
+        const int32_t slotIndex = ctx->activeSlotIndex;
+        if (s_prevSlot != slotIndex)
+        {
+            s_prevSlot = slotIndex;
+            s_hasPrevDrop = false;
+            s_cnt = 0;
+            s_convMs = s_decMs = s_yuvMs = s_writeMs = s_audMs = 0.0;
+        }
+
         const double invMs = (qpcFreq.QuadPart > 0) ? (1000.0 / static_cast<double>(qpcFreq.QuadPart)) : 0.0;
         s_convMs  += (t1.QuadPart - t0.QuadPart) * invMs;
         s_decMs   += frameDecMs;
@@ -5842,7 +5997,6 @@ double frameYuvMs = 0.0;
 
         if (++s_cnt >= 100)
         {
-            const int32_t slotIndex = ctx->activeSlotIndex;
             uint64_t pushCnt = 0, popCnt = 0, dropCnt = 0;
             int32_t queuedCnt = 0;
             CaptureSlot* slot = GetSlot(slotIndex);
@@ -5855,27 +6009,24 @@ double frameYuvMs = 0.0;
                 g_ringBuffer.GetStats(&pushCnt, &popCnt, &dropCnt, &queuedCnt);
             }
 
-            if (s_prevSlot != slotIndex)
-            {
-                s_hasPrevDrop = false;
-                s_prevSlot = slotIndex;
-            }
             const uint64_t dropDelta = (s_hasPrevDrop && dropCnt >= s_prevDrop) ? (dropCnt - s_prevDrop) : 0;
             s_prevDrop = dropCnt;
             s_hasPrevDrop = true;
 
+            const double denom = static_cast<double>(s_cnt);
             char buf[420];
             std::snprintf(buf, sizeof(buf),
                 "[CB-EncPerf] slot=%d avg/frame (100f): conv=%.2fms (dec=%.2f yuv=%.2f) write=%.2fms audio=%.2fms total=%.2fms fcc=0x%08lX q=%d dropTotal=%llu (+%llu)\n",
                 slotIndex,
-                s_convMs / s_cnt, s_decMs / s_cnt, s_yuvMs / s_cnt,
-                s_writeMs / s_cnt, s_audMs / s_cnt,
-                (s_convMs + s_writeMs + s_audMs) / s_cnt,
+                s_convMs / denom, s_decMs / denom, s_yuvMs / denom,
+                s_writeMs / denom, s_audMs / denom,
+                (s_convMs + s_writeMs + s_audMs) / denom,
                 static_cast<unsigned long>(fcc),
                 queuedCnt,
                 static_cast<unsigned long long>(dropCnt),
                 static_cast<unsigned long long>(dropDelta));
             OutputDebugStringA(buf);
+
             s_cnt = 0;
             s_convMs = s_decMs = s_yuvMs = s_writeMs = s_audMs = 0.0;
         }
@@ -6140,21 +6291,17 @@ CB_API int32_t cb_mf_encoder_set_audio_format(
 
     auto* encoder = static_cast<MfMp4EncoderContext*>(handle);
     std::lock_guard<std::mutex> lock(encoder->mtx);
+    if (encoder->writingStarted) return E_UNEXPECTED;
+
     encoder->audioSampleRate = sampleRate;
     encoder->audioChannels = channels;
     encoder->audioBitrateBps = (channels == 1) ? 128000 : static_cast<int32_t>(kAudioBitrateBps);
 
-    if (sampleRate != static_cast<int32_t>(kDefaultAudioSampleRate) ||
-        channels != static_cast<int32_t>(kDefaultAudioChannels) ||
-        bitsPerSample != static_cast<int32_t>(kDefaultAudioBits))
-    {
-        char audDbg[256];
-        std::snprintf(audDbg, sizeof(audDbg),
-            "[CB-AudioFmt] req=%dHz/%dch/%dbit -> normalized to %uHz/%uch/%ubit (AAC %d bps)\n",
-            sampleRate, channels, bitsPerSample,
-            kDefaultAudioSampleRate, kDefaultAudioChannels, kDefaultAudioBits, encoder->audioBitrateBps);
-        OutputDebugStringA(audDbg);
-    }
+    char audDbg[256];
+    std::snprintf(audDbg, sizeof(audDbg),
+        "[CB-AudioFmt] applied=%dHz/%dch/%dbit (AAC %d bps)\n",
+        sampleRate, channels, bitsPerSample, encoder->audioBitrateBps);
+    OutputDebugStringA(audDbg);
     return 0;
 }
 
@@ -6434,6 +6581,27 @@ CB_API int32_t cb_start_capture_slot(int32_t slotIndex, const CbStartOptions* op
             popped.height > 0;
 
         std::lock_guard<std::mutex> lock(ctx->mtx);
+
+        if (!validPopped)
+        {
+            ctx->dupStreak++;
+            if (ctx->dupStreak > ctx->maxDupStreak)
+                ctx->maxDupStreak = ctx->dupStreak;
+            if (ctx->dupStreak == 3)
+            {
+                ctx->dupBurstEvents++;
+                char b[192];
+                std::snprintf(b, sizeof(b),
+                    "[DUP-BURST] slot=%d videoPtsMs=%.1f q=%d\n",
+                    slotIndex, pts100ns / 10000.0, 0);
+                OutputDebugStringA(b);
+            }
+        }
+        else
+        {
+            ctx->dupStreak = 0;
+        }
+
         ctx->activeSlotIndex = slotIndex;
         if (validPopped)
         {
@@ -6535,15 +6703,38 @@ CB_API int32_t cb_start_capture_slot(int32_t slotIndex, const CbStartOptions* op
         return S_OK;
     }
 
+    CB_API int32_t cb_mf_encoder_set_audio_bitrate(void* handle, int32_t bitsPerSecond)
+    {
+        auto* ctx = static_cast<MfMp4EncoderContext*>(handle);
+        if (!ctx) return E_POINTER;
+        if (bitsPerSecond <= 0) return E_INVALIDARG;
+
+        std::lock_guard<std::mutex> lock(ctx->mtx);
+        if (ctx->writingStarted) return E_UNEXPECTED;
+        ctx->audioBitrateBps = bitsPerSecond;
+        return S_OK;
+    }
+
+    CB_API int32_t cb_mf_encoder_prestart_audio_slot(void* encoderHandle, int32_t slotIndex)
+    {
+        if (slotIndex < 0 || slotIndex >= kCaptureSlotCount) return E_INVALIDARG;
+        auto* ctx = static_cast<MfEncoderContext*>(encoderHandle);
+        if (!ctx) return E_POINTER;
+        std::lock_guard<std::mutex> lock(ctx->mtx);
+        ctx->activeSlotIndex = slotIndex;
+        return PrestartAudioGraphForSlot(ctx);
+    }
+    
+
 } // extern "C"
 
-BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID)
+BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserved)
 {
     if (ul_reason_for_call == DLL_PROCESS_ATTACH)
     {
         DisableThreadLibraryCalls(hModule);
     }
-    else if (ul_reason_for_call == DLL_PROCESS_DETACH)
+    else if (ul_reason_for_call == DLL_PROCESS_DETACH && lpReserved == nullptr)
     {
         ShutdownNv12WorkerPool();
     }

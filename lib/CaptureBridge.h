@@ -292,3 +292,4 @@ CB_API int32_t cb_get_ring_stats_slot(
     uint64_t* outPopCount,
     uint64_t* outDroppedOnPush,
     int32_t*  outQueuedCount);
+CB_API int32_t cb_mf_encoder_prestart_audio_slot(void* encoderHandle, int32_t slotIndex);
